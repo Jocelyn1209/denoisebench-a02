@@ -1,0 +1,176 @@
+{
+  "version": 3,
+  "generated_at": "2026-11-20 09:33:47",
+  "dataset_id": "ds_lena",
+  "image": {
+    "id": "ds_lena",
+    "name": "Lena",
+    "url": "/media/ds_lena",
+    "w": 512,
+    "h": 512
+  },
+  "ref": {
+    "id": "demo_ref",
+    "url": "/static/demo/ref.png?v=1795138427"
+  },
+  "noisy": {
+    "id": "demo_noisy",
+    "url": "/static/demo/noisy.png?v=1795138427"
+  },
+  "result": {
+    "id": "demo_result",
+    "url": "/static/demo/result.png?v=1795138427"
+  },
+  "noise": {
+    "type": "gaussian",
+    "sigma": 25.0,
+    "seed": 42
+  },
+  "filter": {
+    "method": "bilateral",
+    "ksize": 5,
+    "gaussian_sigma": 1.5,
+    "sigma_s": 2.0,
+    "sigma_r": 63.0,
+    "boundary": "reflect"
+  },
+  "metrics": {
+    "psnr": 30.99,
+    "ssim": 0.8127,
+    "mse": 51.76,
+    "time_ms": 227.0
+  },
+  "noisy_metrics": {
+    "psnr": 23.9,
+    "ssim": 0.4197,
+    "mse": 264.64,
+    "time_ms": 0.0
+  },
+  "compare": [
+    {
+      "method": "mean",
+      "label": "均值滤波",
+      "params": {
+        "ksize": 5
+      },
+      "metrics": {
+        "psnr": 28.79,
+        "ssim": 0.7895,
+        "mse": 85.83,
+        "time_ms": 25.7
+      },
+      "url": "/static/demo/compare_0.png?v=1795138427"
+    },
+    {
+      "method": "gaussian",
+      "label": "高斯滤波",
+      "params": {
+        "ksize": 5,
+        "gaussian_sigma": 1.5
+      },
+      "metrics": {
+        "psnr": 29.96,
+        "ssim": 0.8178,
+        "mse": 65.55,
+        "time_ms": 36.1
+      },
+      "url": "/static/demo/compare_1.png?v=1795138427"
+    },
+    {
+      "method": "median",
+      "label": "中值滤波",
+      "params": {
+        "ksize": 5
+      },
+      "metrics": {
+        "psnr": 29.29,
+        "ssim": 0.7728,
+        "mse": 76.49,
+        "time_ms": 194.8
+      },
+      "url": "/static/demo/compare_2.png?v=1795138427"
+    },
+    {
+      "method": "bilateral",
+      "label": "双边滤波",
+      "params": {
+        "ksize": 5,
+        "sigma_s": 2.0,
+        "sigma_r": 63.0
+      },
+      "metrics": {
+        "psnr": 30.99,
+        "ssim": 0.8127,
+        "mse": 51.76,
+        "time_ms": 224.3
+      },
+      "url": "/static/demo/compare_3.png?v=1795138427"
+    }
+  ],
+  "best_method": "bilateral",
+  "analysis": {
+    "noise_type": "gaussian",
+    "noise_label": "高斯噪声",
+    "sigma_est": 24.97,
+    "sigma_y": 16.71,
+    "impulse_ratio": 0.0,
+    "extreme_ratio": 0.0,
+    "confidence": 0.86,
+    "recommendation": {
+      "method": "bilateral",
+      "ksize": 5,
+      "gaussian_sigma": 1.5,
+      "sigma_s": 2.0,
+      "sigma_r": 62.0
+    },
+    "reasons": [
+      "逐通道拉普拉斯残差稳健估计得到 σ≈24.97；亮度 Y 通道估计为 16.71，两者差异来自 BT.601 加权，滤波参数按单通道强度设置。",
+      "推荐 5×5 双边滤波：σs=2.0 控制空间邻域，σr=62（≈2.5σ）与噪声强度匹配；σr 过小会保留噪点，过大会退化为高斯平滑。",
+      "均值与固定小 σ 的高斯滤波会同时抹平边缘；中值滤波对高斯噪声的排序抑制能力有限。"
+    ]
+  },
+  "dataset": [
+    {
+      "id": "ds_lena",
+      "name": "Lena",
+      "url": "/media/ds_lena",
+      "w": 512,
+      "h": 512
+    },
+    {
+      "id": "ds_baboon",
+      "name": "Baboon",
+      "url": "/media/ds_baboon",
+      "w": 512,
+      "h": 512
+    },
+    {
+      "id": "ds_fruits",
+      "name": "水果",
+      "url": "/media/ds_fruits",
+      "w": 512,
+      "h": 480
+    },
+    {
+      "id": "ds_home",
+      "name": "室内",
+      "url": "/media/ds_home",
+      "w": 512,
+      "h": 384
+    },
+    {
+      "id": "ds_butterfly",
+      "name": "蝴蝶",
+      "url": "/media/ds_butterfly",
+      "w": 493,
+      "h": 356
+    },
+    {
+      "id": "ds_messi5",
+      "name": "人物",
+      "url": "/media/ds_messi5",
+      "w": 512,
+      "h": 319
+    }
+  ]
+}

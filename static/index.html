@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>净像评测台 DenoiseBench · A02 图像去噪与性能评价系统</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<div id="app" :class="{ presentation: presentation }" v-cloak>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="26" height="26">
+          <path d="M3 21c3.5 0 3.5-10 7-10s3.5 10 7 10 3.5-10 7-10 3.5 10 5 10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+          <circle cx="6" cy="8" r="2.2" fill="currentColor" opacity=".55"/>
+          <circle cx="26" cy="24" r="2.2" fill="currentColor" opacity=".55"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>净像评测台 <span class="brand-en">DenoiseBench</span></h1>
+        <p>A02 · 高斯 / 椒盐噪声模拟 · 四种空域滤波 · PSNR / SSIM / 耗时对比</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="pill"><i class="dot dot-indigo"></i>NumPy 自实现</span>
+      <span class="pill"><i class="dot dot-green"></i>本地离线</span>
+      <button class="btn btn-ghost" v-if="!presentation" @click="enterPresentation">进入演示模式</button>
+      <button class="btn btn-ghost" v-else @click="exitPresentation">退出演示</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- 左栏 -->
+    <aside class="col-left">
+      <section class="card">
+        <div class="card-head">
+          <h2>图像源</h2>
+          <span class="hint">内置图库 / 上传</span>
+        </div>
+        <div class="gallery">
+          <button
+            v-for="item in dataset"
+            :key="item.id"
+            class="thumb"
+            :class="{ active: currentImage && currentImage.id === item.id }"
+            @click="selectImage(item)"
+            :disabled="busy"
+            :title="item.name"
+          >
+            <img :src="item.url" :alt="item.name" loading="lazy">
+            <span class="thumb-name">{{ item.name }}</span>
+            <span class="thumb-check" v-if="currentImage && currentImage.id === item.id">✓</span>
+            <span
+              class="thumb-remove"
+              v-if="item.uploaded"
+              role="button"
+              tabindex="0"
+              title="删除这张上传图"
+              @click.stop="deleteImage(item)"
+              @keydown.enter.stop.prevent="deleteImage(item)"
+            >×</span>
+          </button>
+        </div>
+        <div
+          class="dropzone"
+          :class="{ dragging: dragging }"
+          @click="$refs.fileInput.click()"
+          @dragover.prevent="dragging = true"
+          @dragleave.prevent="dragging = false"
+          @drop.prevent="onDrop"
+        >
+          <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/bmp,image/webp,image/tiff" hidden @change="onUpload">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/>
+          </svg>
+          <div>
+            <strong>拖入图片或点击上传</strong>
+            <small>支持 JPG / PNG / BMP / WEBP / TIFF，最大 20 MB / 4000 万像素</small>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>噪声注入</h2>
+          <span class="hint">可复现</span>
+        </div>
+        <div class="segmented">
+          <button :class="{ active: noise.type === 'none' }" @click="setNoiseType('none')" :disabled="busy">无噪声</button>
+          <button :class="{ active: noise.type === 'gaussian' }" @click="setNoiseType('gaussian')" :disabled="busy">高斯</button>
+          <button :class="{ active: noise.type === 'saltpepper' }" @click="setNoiseType('saltpepper')" :disabled="busy">椒盐</button>
+        </div>
+
+        <div class="field" v-if="noise.type === 'gaussian'">
+          <div class="field-label"><span>标准差 σ</span><b>{{ noise.sigma }}</b></div>
+          <input type="range" min="1" max="60" step="1" v-model.number="noise.sigma" @change="generateNoise" :disabled="busy">
+          <div class="scale"><span>1</span><span>60</span></div>
+        </div>
+
+        <div class="field" v-if="noise.type === 'saltpepper'">
+          <div class="field-label"><span>噪声密度</span><b>{{ (noise.density * 100).toFixed(1) }}%</b></div>
+          <input type="range" min="0.005" max="0.3" step="0.005" v-model.number="noise.density" @change="generateNoise" :disabled="busy">
+          <div class="scale"><span>0.5%</span><span>30%</span></div>
+          <div class="field-label mt"><span>盐 / 椒比例</span><b>{{ (noise.salt_ratio * 100).toFixed(0) }} / {{ (100 - noise.salt_ratio * 100).toFixed(0) }}</b></div>
+          <input type="range" min="0" max="1" step="0.05" v-model.number="noise.salt_ratio" @change="generateNoise" :disabled="busy">
+        </div>
+
+        <div class="inline-row">
+          <label class="seed">种子
+            <input type="number" v-model.number="noise.seed" min="0" max="4294967295" @change="generateNoise" :disabled="busy">
+          </label>
+          <button class="btn btn-ghost sm" @click="generateNoise" :disabled="busy || !ref">重新生成</button>
+        </div>
+        <p class="note" v-if="noisy">同一噪声参数与种子下结果可完全复现。</p>
+      </section>
+    </aside>
+
+    <!-- 中栏 -->
+    <section class="col-center">
+      <section class="card stage" id="stageCard">
+        <div class="card-head">
+          <h2>图像对照</h2>
+          <span class="stale-chip" v-if="isStale">参数已修改，结果未更新</span>
+          <span class="hint" v-if="currentImage">{{ currentImage.name }} · {{ currentImage.w }}×{{ currentImage.h }}</span>
+        </div>
+        <div class="canvas-grid">
+          <figure class="panel">
+            <div class="img-frame" @click="openLightbox(ref.url, '参考图像')">
+              <img v-if="ref" :src="ref.url" alt="参考图像">
+              <div v-else class="empty">请选择图像</div>
+              <span class="corner-tag">参考</span>
+            </div>
+            <figcaption>参考图像</figcaption>
+          </figure>
+          <figure class="panel">
+            <div class="img-frame" @click="noisy && openLightbox(noisy.url, '带噪图像')">
+              <img v-if="noisy" :src="noisy.url" alt="带噪图像">
+              <div v-else class="empty">点击「重新生成」注入噪声</div>
+              <span class="corner-tag warn" v-if="noisy">带噪</span>
+            </div>
+            <figcaption>
+              带噪图像
+              <em v-if="noisyMetrics">PSNR {{ psnrText(noisyMetrics.psnr) }} dB</em>
+            </figcaption>
+          </figure>
+          <figure class="panel">
+            <div class="img-frame" @click="result && openLightbox(result.url, '去噪结果')">
+              <img v-if="result" :src="result.url" alt="去噪结果">
+              <div v-else class="empty">选择算法后点击「开始去噪」</div>
+              <span class="corner-tag ok" v-if="result">结果</span>
+            </div>
+            <figcaption>
+              去噪结果
+              <em v-if="result">{{ resultLabel }}</em>
+            </figcaption>
+          </figure>
+        </div>
+
+        <div class="metric-strip">
+          <div class="metric">
+            <span class="metric-label">PSNR</span>
+            <strong>{{ metrics ? psnrText(metrics.psnr) : '—' }}<small>dB</small></strong>
+            <span class="delta" :class="deltaClass(psnrDelta)" v-if="metrics && noisyMetrics">
+              {{ formatDelta(psnrDelta) }} dB
+            </span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">SSIM</span>
+            <strong>{{ metrics ? metrics.ssim.toFixed(4) : '—' }}</strong>
+            <span class="delta" :class="deltaClass(ssimDelta)" v-if="metrics && noisyMetrics">
+              {{ formatDelta(ssimDelta, 4) }}
+            </span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">运行耗时</span>
+            <strong>{{ metrics ? metrics.time_ms.toFixed(1) : '—' }}<small>ms</small></strong>
+            <span class="delta muted" v-if="metrics">单次处理</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">MSE</span>
+            <strong>{{ metrics ? metrics.mse.toFixed(2) : '—' }}</strong>
+            <span class="delta muted" v-if="metrics">灰度通道</span>
+          </div>
+        </div>
+
+        <div class="analysis" id="analysisPanel" v-if="showAnalysis && analysis">
+          <div class="analysis-head">
+            <div>
+              <span class="tag" :class="'tag-' + analysis.noise_type">{{ analysis.noise_label }}</span>
+              <strong>单通道 σ ≈ {{ analysis.sigma_est }}</strong>
+              <span class="muted" v-if="analysis.sigma_y !== undefined">Y 通道 {{ analysis.sigma_y }}</span>
+              <span class="muted">置信度 {{ (analysis.confidence * 100).toFixed(0) }}%</span>
+            </div>
+            <button class="btn btn-ghost sm" @click="showAnalysis = false">收起</button>
+          </div>
+          <ul class="reasons">
+            <li v-for="(reason, index) in analysis.reasons" :key="index">{{ reason }}</li>
+          </ul>
+          <div class="analysis-apply">
+            <span>推荐：<b>{{ methodName(analysis.recommendation.method) }}</b> · {{ analysis.recommendation.ksize }}×{{ analysis.recommendation.ksize }}<template v-if="analysis.recommendation.method === 'bilateral'"> · σr {{ analysis.recommendation.sigma_r }}</template></span>
+            <button class="btn btn-soft sm" @click="applyRecommendation(analysis.recommendation)" :disabled="busy">应用推荐参数</button>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- 右栏 -->
+    <aside class="col-right">
+      <section class="card">
+        <div class="card-head">
+          <h2>去噪算法</h2>
+          <span class="hint">自实现</span>
+        </div>
+        <div class="method-list">
+          <button
+            v-for="item in methods"
+            :key="item.key"
+            class="method-card"
+            :class="{ active: method === item.key }"
+            @click="method = item.key"
+            :disabled="busy"
+          >
+            <span class="method-badge" :class="'badge-' + item.key">{{ item.short }}</span>
+            <span class="method-text">
+              <strong>{{ item.label }}</strong>
+              <small>{{ item.desc }}</small>
+            </span>
+            <span class="info-btn" @click.stop="infoMethod = item.key">原理</span>
+          </button>
+        </div>
+
+        <div class="params">
+          <div class="field">
+            <div class="field-label"><span>滤波窗口</span><b>{{ ksize }} × {{ ksize }}</b></div>
+            <div class="chips">
+              <button v-for="size in [3,5,7,9,11]" :key="size" :class="{ active: ksize === size }" @click="ksize = size" :disabled="busy">{{ size }}</button>
+            </div>
+          </div>
+          <div class="field" v-if="method === 'gaussian'">
+            <div class="field-label"><span>高斯核 σ</span><b>{{ gaussianSigma.toFixed(1) }}</b></div>
+            <input type="range" min="0.5" max="50" step="0.1" v-model.number="gaussianSigma" :disabled="busy">
+          </div>
+          <div class="field" v-if="method === 'bilateral'">
+            <div class="field-label"><span>空域 σs</span><b>{{ sigmaS.toFixed(1) }}</b></div>
+            <input type="range" min="0.5" max="8" step="0.1" v-model.number="sigmaS" :disabled="busy">
+            <div class="field-label mt"><span>值域 σr</span><b>{{ sigmaR.toFixed(0) }}</b></div>
+            <input type="range" min="5" max="100" step="1" v-model.number="sigmaR" @change="autoSigmaR = false" :disabled="busy">
+            <label class="auto-check">
+              <input type="checkbox" v-model="autoSigmaR" @change="autoSigmaR && updateAutoSigmaR()" :disabled="busy">
+              <span>随噪声自动匹配 σr（≈2.5σ）</span>
+            </label>
+          </div>
+          <div class="field">
+            <div class="field-label"><span>边界处理</span></div>
+            <select v-model="boundary" :disabled="busy">
+              <option value="reflect">镜像反射</option>
+              <option value="edge">复制边界</option>
+              <option value="zero">零填充</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" @click="runDenoise" :disabled="busy || !noisy">
+            <span class="spinner" v-if="busy"></span>{{ busy ? busyText : '开始去噪' }}
+          </button>
+          <div class="action-row">
+            <button class="btn btn-soft" @click="runAnalyze" :disabled="busy || !noisy">智能推荐</button>
+            <button class="btn btn-ghost" @click="saveResult" :disabled="busy || !result">保存结果</button>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- 底部页签 -->
+  <section class="tabs-card" id="tabsCard">
+    <div class="tab-head">
+      <button :class="{ active: tab === 'compare' }" @click="switchTab('compare')">多算法对比</button>
+      <button :class="{ active: tab === 'experiment' }" @click="switchTab('experiment')">批量实验</button>
+      <button :class="{ active: tab === 'guide' }" @click="switchTab('guide')">实验指引</button>
+      <button :class="{ active: tab === 'history' }" @click="switchTab('history')">结果记录</button>
+      <span class="tab-note" v-if="tab === 'compare'">同一带噪图 · 四种算法横向比较</span>
+      <span class="tab-note" v-if="tab === 'experiment'">多图 × 多噪声 × 多算法 · 自动生成曲线与结论</span>
+      <span class="tab-note" v-if="tab === 'guide'">推荐组合 · 点击套用后仍可自由改参数</span>
+    </div>
+
+    <div class="tab-body" v-show="tab === 'compare'">
+      <div class="compare-actions">
+        <button class="btn btn-soft sm" @click="runCompare" :disabled="busy || !noisy">运行四种算法对比</button>
+        <span class="muted" v-if="compareBest">当前 PSNR 最优：<b>{{ compareBestLabel }}</b></span>
+      </div>
+      <div class="compare-grid" v-if="compareResults.length">
+        <figure class="compare-item" v-for="item in compareResults" :key="item.method" :class="{ best: item.method === compareBest }">
+          <div class="img-frame" @click="openLightbox(item.url, item.label)">
+            <img :src="item.url" :alt="item.label">
+            <span class="best-tag" v-if="item.method === compareBest">最优</span>
+          </div>
+          <figcaption>
+            <strong>{{ item.label }}</strong>
+            <span>PSNR {{ psnrText(item.metrics.psnr) }} dB</span>
+            <span>SSIM {{ item.metrics.ssim.toFixed(4) }}</span>
+            <span>{{ item.metrics.time_ms.toFixed(0) }} ms</span>
+          </figcaption>
+        </figure>
+      </div>
+      <div class="empty-block" v-else>点击「运行四种算法对比」，一次查看均值 / 高斯 / 中值 / 双边结果。</div>
+      <div class="chart" id="compareChart" v-show="compareResults.length"></div>
+      <div class="empty-block" v-if="chartUnavailable">图表库未能加载，算法指标仍可在上方卡片中查看。</div>
+    </div>
+
+    <div class="tab-body" v-show="tab === 'experiment'">
+      <div class="exp-mode">
+        <button :class="{ active: expMode === 'noise' }" @click="setExpMode('noise')" :disabled="exp.running">噪声条件对比</button>
+        <button :class="{ active: expMode === 'window' }" @click="setExpMode('window')" :disabled="exp.running">窗口参数对比</button>
+      </div>
+      <div class="exp-head">
+        <div class="exp-meta">
+          <template v-if="expMode === 'noise'">
+            <span><b>{{ expMeta.noise.images }}</b> 张内置图</span>
+            <span><b>{{ expMeta.noise.conditions }}</b> 种噪声条件</span>
+            <span><b>{{ expMeta.noise.methods }}</b> 种算法</span>
+          </template>
+          <template v-else>
+            <span><b>{{ expMeta.window.image }}</b> 单图</span>
+            <span><b>{{ expMeta.window.conditions }}</b> 种噪声条件</span>
+            <span><b>{{ expMeta.window.methods }}</b> 种算法</span>
+            <span><b>{{ expMeta.window.windows.length }}</b> 种窗口</span>
+          </template>
+          <span><b>{{ expMeta.noise.side }}×{{ expMeta.noise.side }}</b> 统一裁剪</span>
+        </div>
+        <button class="btn btn-primary sm" @click="startExperiment" :disabled="exp.running">
+          {{ exp.job && exp.job.status === 'done' ? '重新运行实验' : (expMode === 'window' ? '开始窗口实验' : '开始批量实验') }}
+        </button>
+      </div>
+      <div class="progress-wrap" v-if="exp.job">
+        <div class="progress">
+          <div class="progress-bar" :style="{ width: exp.job.progress + '%' }"></div>
+        </div>
+        <div class="progress-text">
+          <span>{{ exp.job.message }}</span>
+          <b>{{ exp.job.progress }}%</b>
+        </div>
+      </div>
+      <div class="exp-grid" v-if="exp.charts.length">
+        <div class="chart-card" v-for="(chart, index) in exp.charts" :key="chart.key">
+          <h3>{{ chart.title }}</h3>
+          <div class="chart" :id="'expChart' + index"></div>
+        </div>
+      </div>
+      <div class="empty-block" v-if="chartUnavailable">图表库未能加载，批量实验结果仍可通过下方结论与 CSV 查看。</div>
+      <div class="conclusions" v-if="exp.conclusions.length">
+        <h3>自动分析结论</h3>
+        <ul><li v-for="(text, index) in exp.conclusions" :key="index">{{ text }}</li></ul>
+      </div>
+      <div class="downloads" v-if="exp.job && exp.job.csv_url">
+        <a class="btn btn-soft sm" :href="exp.job.csv_url" target="_blank">下载逐条指标 CSV</a>
+        <a class="btn btn-soft sm" :href="exp.job.summary_url" target="_blank">下载汇总 CSV</a>
+        <span class="muted">图表右上角可导出 PNG</span>
+      </div>
+      <div class="empty-block" v-if="!exp.job">
+        {{ expMode === 'window' ? expWindowHint : expNoiseHint }}
+      </div>
+    </div>
+
+    <div class="tab-body" v-show="tab === 'guide'">
+      <p class="guide-tip">五步演示只是一条参考路线。下面每条组合都可以一键套用，套用后继续改噪声、算法、窗口自由尝试，不会锁定任何参数。</p>
+      <div class="guide-grid">
+        <article class="guide-card" v-for="recipe in recipes" :key="recipe.key">
+          <h3>{{ recipe.title }}</h3>
+          <p>{{ recipe.desc }}</p>
+          <div class="guide-tags">
+            <span v-for="tag in recipe.tags" :key="tag">{{ tag }}</span>
+          </div>
+          <button class="btn btn-soft sm" @click="applyRecipe(recipe)" :disabled="busy || exp.running">
+            {{ recipe.action === 'window' ? '运行窗口实验' : '应用并运行' }}
+          </button>
+        </article>
+      </div>
+    </div>
+
+    <div class="tab-body" v-show="tab === 'history'">
+      <div class="history-head">
+        <span class="muted">最近 {{ history.length }} 次单图去噪记录（历史索引保存在 runtime/history.json）</span>
+        <div class="history-tools">
+          <button class="btn btn-ghost sm danger" @click="clearHistory" :disabled="busy || !history.length">清空记录</button>
+          <button class="btn btn-ghost sm" @click="cleanupRuntime" :disabled="busy">清理旧缓存</button>
+          <button class="btn btn-ghost sm" @click="loadHistory">刷新</button>
+        </div>
+      </div>
+      <div class="history-list" v-if="history.length">
+        <div class="history-item" v-for="item in history" :key="item.id">
+          <img v-if="item.result_url" :src="item.result_url" alt="结果缩略图"
+               @click="openLightbox(item.result_url, item.method_label)">
+          <div class="history-info">
+            <strong>{{ item.method_label || '未知算法' }} ·
+              {{ item.params?.ksize ? item.params.ksize + '×' + item.params.ksize : '—' }}</strong>
+            <span>{{ item.time }}</span>
+            <span v-if="item.metrics">PSNR {{ psnrText(item.metrics.psnr) }} dB · SSIM {{ item.metrics.ssim }}</span>
+            <span v-else>指标不可用</span>
+          </div>
+          <div class="history-actions">
+            <button v-if="item.result_url" class="btn btn-ghost sm"
+                    @click="openLightbox(item.result_url, item.method_label)">预览</button>
+            <a v-if="item.result_url" class="btn btn-ghost sm"
+               :href="item.result_url" :download="item.id + '.png'">下载</a>
+            <button class="btn btn-ghost sm danger" @click="deleteHistory(item.id)">删除</button>
+          </div>
+        </div>
+      </div>
+      <div class="empty-block" v-else>还没有运行记录，先在上方完成一次去噪。</div>
+    </div>
+  </section>
+
+  <!-- 演示条 -->
+  <div class="demo-bar" v-if="presentation && !barCollapsed">
+    <template v-if="demoStep <= 5 && guided">
+      <div class="demo-dots">
+        <span v-for="(step, index) in demoSteps" :key="index"
+              :class="{ done: demoStep > index + 1, current: demoStep === index + 1 }">
+          {{ index + 1 }}
+        </span>
+      </div>
+      <div class="demo-copy">
+        <strong>{{ demoSteps[demoStep - 1].title }}</strong>
+        <p>{{ demoSteps[demoStep - 1].desc }}</p>
+      </div>
+      <button class="demo-collapse" @click="barCollapsed = true" title="收起演示条">收起</button>
+      <button class="btn btn-primary demo-next" @click="nextStep" :disabled="busy">
+        <span class="spinner" v-if="busy"></span>下一步
+      </button>
+    </template>
+    <template v-else>
+      <div class="demo-copy">
+        <strong>演示完成 · 自由探索</strong>
+        <p>现在可以自由换图、改噪声与算法，或到「实验指引」页签套用推荐组合；键盘不会自动重播。</p>
+      </div>
+      <div class="demo-free-actions">
+        <button class="btn btn-ghost" @click="barCollapsed = true">收起</button>
+        <button class="btn btn-ghost" @click="restartDemo">重新演示</button>
+        <button class="btn btn-primary" @click="exitPresentation">退出演示</button>
+      </div>
+    </template>
+  </div>
+
+  <button class="demo-chip" v-if="presentation && barCollapsed" @click="barCollapsed = false">
+    <i class="chip-dot"></i>演示指引
+    <span>{{ guided ? '第 ' + Math.min(demoStep, 5) + ' 步' : '已完成' }}</span>
+  </button>
+
+  <transition name="toast">
+    <div class="toast" v-if="toast.show" :class="'toast-' + toast.type">{{ toast.text }}</div>
+  </transition>
+
+  <div class="lightbox" v-if="lightbox.show" @click.self="closeLightbox">
+    <div class="lightbox-inner">
+      <div class="lightbox-head">
+        <strong>{{ lightbox.label }}</strong>
+        <button class="btn btn-ghost sm" @click="closeLightbox">关闭</button>
+      </div>
+      <div class="lightbox-canvas" @wheel.prevent="onZoom">
+        <img :src="lightbox.url" :style="{ transform: 'scale(' + zoom + ')' }" alt="预览">
+      </div>
+      <div class="lightbox-foot">
+        <button class="btn btn-ghost sm" @click="zoom = Math.max(0.5, zoom - 0.2)">缩小</button>
+        <span>{{ Math.round(zoom * 100) }}%</span>
+        <button class="btn btn-ghost sm" @click="zoom = Math.min(4, zoom + 0.2)">放大</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" v-if="infoMethod" @click.self="infoMethod = null">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>{{ methodName(infoMethod) }} · 原理说明</h3>
+        <button class="btn btn-ghost sm" @click="infoMethod = null">关闭</button>
+      </div>
+      <div class="formula">{{ methodInfo[infoMethod].formula }}</div>
+      <p>{{ methodInfo[infoMethod].detail }}</p>
+      <p class="muted">{{ methodInfo[infoMethod].complexity }}</p>
+    </div>
+  </div>
+
+  <div class="modal mode-modal" v-if="modeModal">
+    <div class="modal-card mode-card">
+      <div class="modal-head">
+        <h3>选择使用方式</h3>
+      </div>
+      <p class="muted mode-intro">只需选择一次，之后可在右上角随时切换。</p>
+      <div class="mode-options">
+        <button class="mode-option" @click="chooseMode('guided')">
+          <strong>按步骤演示</strong>
+          <span>底部五步引导：椒盐 → 中值 → 四算法 → 高斯推荐 → 批量实验，适合现场讲解。</span>
+        </button>
+        <button class="mode-option" @click="chooseMode('free')">
+          <strong>自由使用</strong>
+          <span>不显示步骤条，直接换图调参；需要组合参考时打开「实验指引」页签。</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/vendor/vue.global.prod.js"></script>
+<script src="/static/vendor/echarts.min.js"></script>
+<script src="/static/js/app.js?v=20261122-2"></script>
+</body>
+</html>
